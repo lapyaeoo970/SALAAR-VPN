@@ -1,2 +1,67 @@
-Build SALAAR VPN APK
-Run workflow
+name: Build SALAAR VPN APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Extract SALAAR source bundle
+        run: |
+          unzip -p SALAAR-VPN-phone-build-bundle.zip repo/SALAAR-VPN-source.zip > SALAAR-VPN-source.zip
+          unzip -q SALAAR-VPN-source.zip
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Build Xray AAR
+        run: |
+          cd SALAAR-VPN
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          git clone https://github.com/2dust/AndroidLibXrayLite.git
+          cd AndroidLibXrayLite
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          go mod tidy -v
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp -v data/*.dat assets/ || true
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          cp -v ./*.aar ../app/libs/libv2ray.aar
+
+      - name: Build DNSTT AAR
+        run: |
+          cd SALAAR-VPN
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          bash scripts/build-dnstt-aar.sh
+
+      - name: Build debug APK
+        run: cd SALAAR-VPN && gradle :app:assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SALAAR-VPN-debug-apk
+          path: SALAAR-VPN/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
