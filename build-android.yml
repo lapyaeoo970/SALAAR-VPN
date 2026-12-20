@@ -1,0 +1,69 @@
+name: Build FELIX VPN APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout FELIX VPN
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Build Xray Android binding
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          git clone https://github.com/2dust/AndroidLibXrayLite.git
+          cd AndroidLibXrayLite
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          go mod tidy -v
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp -v data/*.dat assets/ || true
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/app/libs"
+          cp -v ./*.aar "$GITHUB_WORKSPACE/app/libs/libv2ray.aar"
+
+      - name: Build DNSTT Android binding
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          bash scripts/build-dnstt-aar.sh
+
+      - name: Build debug APK
+        run: |
+          gradle --version
+          gradle :app:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FELIX-VPN-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
