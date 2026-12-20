@@ -58,6 +58,35 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           bash scripts/build-dnstt-aar.sh
 
+      - name: Remove duplicate gomobile runtime
+        run: |
+          python3 - <<'PY'
+          from io import BytesIO
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          aar = Path("SALAAR-VPN/app/libs/dnstt.aar")
+          temporary = aar.with_suffix(".aar.tmp")
+          with ZipFile(aar) as archive:
+              entries = [(item, archive.read(item.filename)) for item in archive.infolist()]
+
+          with ZipFile(temporary, "w", ZIP_DEFLATED) as output:
+              for item, content in entries:
+                  if item.filename.startswith("jni/") and item.filename.endswith("/libgojni.so"):
+                      continue
+                  if item.filename == "classes.jar":
+                      with ZipFile(BytesIO(content)) as classes:
+                          filtered = BytesIO()
+                          with ZipFile(filtered, "w", ZIP_DEFLATED) as rebuilt:
+                              for class_item in classes.infolist():
+                                  if class_item.filename.startswith("go/") and class_item.filename.endswith(".class"):
+                                      continue
+                                  rebuilt.writestr(class_item, classes.read(class_item.filename))
+                      content = filtered.getvalue()
+                  output.writestr(item, content)
+          temporary.replace(aar)
+          PY
+
       - name: Build debug APK
         run: cd SALAAR-VPN && gradle :app:assembleDebug --no-daemon
 
